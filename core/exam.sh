@@ -128,6 +128,34 @@ function lab_exam() {
         return
     fi
 
+    # ---------- --ex294: simulacro completo (blueprint FASE C) ----------
+    # FASE C v2.0.1: genera el blueprint EX294 (17 tareas / 240 min
+    # con cuotas por tema) en state/current_exam.yml SIN cronómetro
+    # (mismas semánticas B2: un examen nuevo nace sin reloj).
+    # ./lab.sh exam --start arranca el cronómetro de 240 min y
+    # grade bloqueará si expira (anti-trampas, como un examen real).
+    if [ "$mode" = "--ex294" ]; then
+        require_file_exists "$TASK_POOL_FILE" "No existe task_pool.yml"
+        require_pyyaml "exam --ex294"
+        if ! python3 -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d else 1)" "$TASK_POOL_FILE" >/dev/null 2>&1; then
+            echo -e "${RED}[-] task_pool.yml no es YAML valido; no se genera el simulacro.${NC}"
+            echo -e "${YELLOW}    Diagnostico completo: core/valida_banco.sh${NC}"
+            exit 1
+        fi
+        echo -e "${CYAN}[+] Generando simulacro EX294 (blueprint: 17 tareas / 240 min)...${NC}"
+        _build_ex294_exam
+        if [ ! -s "$CURRENT_EXAM_FILE" ]; then echo -e "${RED}[-] Error: Python no genero el simulacro.${NC}"; exit 1; fi
+        _stop_timer
+        rm -f "$EXAM_STATUS_FILE"
+        echo ""
+        echo -e "${YELLOW}=========================================${NC}"
+        echo -e "${CYAN}[!] Simulacro EX294 guardado en state/current_exam.yml ($(grep -c '^- id:' "$CURRENT_EXAM_FILE") tareas / $(grep -c 'task_id:' "$CURRENT_EXAM_FILE") checks)${NC}"
+        echo -e "${CYAN}[!] Sin cronómetro todavía. Para el simulacro cronometrado:${NC}"
+        echo -e "${GREEN}    ./lab.sh exam --start${NC}"
+        echo -e "${YELLOW}=========================================${NC}"
+        return
+    fi
+
     # ---------- --start: reanudar el examen generado ----------
     # Reutiliza current_exam.yml; si no existe es que no se
     # hizo --random antes (o el estado lo limpió un down/grade).
@@ -257,6 +285,7 @@ function _list_available_exams() {
     echo -e "${CYAN}[+] Comandos de examen:${NC}"
     echo "  ./lab.sh exam --random [N] [easy|medium|hard|mixed]  (Genera y guarda)"
     echo "  ./lab.sh exam --topic <tema> [N] [dif]  (Práctica por tema; sin tema lista el catálogo)"
+    echo "  ./lab.sh exam --ex294                  (Simulacro completo: 17 tareas / 240 min)"
     echo "  ./lab.sh exam --start                   (Muestra y arranca cronómetro)"
     echo "  ./lab.sh exam easy/exam_001.yml          (Carga estática directamente)"
 }
@@ -266,6 +295,60 @@ function _list_available_exams() {
 # ./lab.sh exam --topic (sin tema): lista los temas con conteos.
 # Solo lectura del pool; PyYAML exigido (V-2: corte accionable).
 # ------------------------------------------------------------
+# ------------------------------------------------------------
+# _build_ex294_exam → blueprint EX294 (FASE C v2.0.1)
+# Simulacro completo con cuotas fijas por tema sobre el banco
+# (FASE A): 17 tareas / 240 min, ordenadas easy→hard. Escribe
+# DIRECTAMENTE state/current_exam.yml (scenarios/ queda
+# intocable, mismo patrón que generate_random_exam). Sin
+# entrada del usuario → no hay superficie de inyección.
+# Si un tema no llega a cuota: avisa y cubre con lo que hay.
+# ------------------------------------------------------------
+function _build_ex294_exam() {
+    python3 << PYEOF3 > "$CURRENT_EXAM_FILE"
+import yaml, random, sys
+try:
+    with open("$TASK_POOL_FILE", encoding="utf-8") as f:
+        docs = [d for d in yaml.safe_load_all(f) if isinstance(d, dict)]
+    pool = docs[-1] if docs else {}
+except Exception as e:
+    print(f"ERROR: {e}", file=sys.stderr); sys.exit(1)
+tasks = pool.get("tasks", [])
+if not tasks: print("ERROR: No hay tareas", file=sys.stderr); sys.exit(1)
+if not any(t.get("topic") for t in tasks):
+    print("ERROR: banco sin campo topic (aplica la FASE A de v2.0.1)", file=sys.stderr); sys.exit(1)
+CUOTAS = {"packages": 2, "users": 2, "vault": 2, "storage": 2, "cron": 1,
+          "selinux": 1, "files": 1, "repos": 1, "galaxy": 1, "timesync": 1,
+          "firewall": 1, "web_lb": 1, "control_flow": 1}  # total 17
+por_topic = {}
+for t in tasks:
+    por_topic.setdefault(str(t.get("topic") or ""), []).append(t)
+sin = por_topic.get("", [])
+if sin:
+    print(f"[!] Aviso: {len(sin)} tareas sin topic en el banco", file=sys.stderr)
+seleccion = []
+for tema, cuota in CUOTAS.items():
+    disp = por_topic.get(tema, [])
+    if not disp:
+        print(f"[!] Aviso: el banco no tiene tareas del tema '{tema}' (cuota {cuota} sin cubrir)", file=sys.stderr)
+        continue
+    if len(disp) < cuota:
+        print(f"[!] Aviso: solo hay {len(disp)} de '{tema}' (cuota {cuota}); se cubre con las que hay", file=sys.stderr)
+        seleccion.extend(disp)
+    else:
+        seleccion.extend(random.sample(disp, cuota))
+if not seleccion: print("ERROR: no se pudo cubrir ninguna cuota", file=sys.stderr); sys.exit(1)
+orden = {"easy": 0, "medium": 1, "hard": 2}
+seleccion.sort(key=lambda t: (orden.get(str(t.get("difficulty", "easy")).lower(), 1), t["id"]))
+exam = {"id": "ex294_blueprint", "difficulty": "ex294", "title": "Simulacro EX294 (blueprint v2.0.1)", "time_limit": 240, "tasks": [], "checks": []}
+for t in seleccion:
+    exam["tasks"].append({"id": t["id"], "description": t["description"]})
+    for c in t.get("checks", []):
+        item = {"task_id": t["id"]}; item.update(c); exam["checks"].append(item)
+print(yaml.dump(exam, default_flow_style=False, sort_keys=False, width=1000, allow_unicode=True))
+PYEOF3
+}
+
 function _list_practice_topics() {
     require_pyyaml "exam --topic"
     echo -e "${CYAN}[+] Temas del banco (uso: ./lab.sh exam --topic <tema> [N] [dif]):${NC}"
