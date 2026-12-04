@@ -83,6 +83,51 @@ function lab_exam() {
         return
     fi
 
+    # ---------- --topic <tema> [N] [dif]: práctica por tema ----------
+    # FASE B v2.0.1: como --random pero filtrando el banco por el
+    # campo topic (FASE A). Genera y limpia el estado SIN cronómetro:
+    # grade corrige en modo práctica libre (sin exam_status.yml).
+    # Con tema vacío lista el catálogo; ./lab.sh exam --start convierte
+    # la práctica en cronometrada (usa el time_limit del examen).
+    if [ "$mode" = "--topic" ]; then
+        shift || true
+        local tp="${1:-}"
+        if [ -z "$tp" ]; then
+            _list_practice_topics
+            return
+        fi
+        # Saneado estricto: el tema viaja dentro de un heredoc SIN
+        # comillas en exam_random.sh ($topic expande dentro del python).
+        if ! [[ "$tp" =~ ^[a-z][a-z_0-9]*$ ]] || [ ${#tp} -gt 40 ]; then
+            echo -e "${RED}[-] Tema invalido: $tp (usa: ./lab.sh exam --topic para ver el catalogo)${NC}"
+            exit 1
+        fi
+        shift || true
+        local n="${1:-3}"
+        local d="${2:-mixed}"
+        # swap propio (con orden fijo [N] [dif]; el del --random
+        # tiene la verruga documentada del default mixed)
+        case "$n" in
+            easy|medium|hard|mixed) d="$n"; n=3 ;;
+        esac
+        if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -lt 1 ]; then
+            echo -e "${RED}[-] Numero de tareas invalido: $n${NC}"
+            exit 1
+        fi
+        if generate_random_exam "$n" "$d" "$tp"; then
+            _stop_timer
+            rm -f "$EXAM_STATUS_FILE"
+            echo ""
+            echo -e "${YELLOW}=========================================${NC}"
+            echo -e "${CYAN}[!] Práctica de '$tp' guardada en state/current_exam.yml${NC}"
+            echo -e "${CYAN}[!] Sin cronómetro: resuelve en ansible/playbooks/ y corrige con:${NC}"
+            echo -e "${GREEN}    ./lab.sh grade${NC}"
+            echo -e "${CYAN}[!] ¿La quieres cronometrada? ./lab.sh exam --start${NC}"
+            echo -e "${YELLOW}=========================================${NC}"
+        fi
+        return
+    fi
+
     # ---------- --start: reanudar el examen generado ----------
     # Reutiliza current_exam.yml; si no existe es que no se
     # hizo --random antes (o el estado lo limpió un down/grade).
@@ -211,8 +256,43 @@ function _list_available_exams() {
     echo ""
     echo -e "${CYAN}[+] Comandos de examen:${NC}"
     echo "  ./lab.sh exam --random [N] [easy|medium|hard|mixed]  (Genera y guarda)"
+    echo "  ./lab.sh exam --topic <tema> [N] [dif]  (Práctica por tema; sin tema lista el catálogo)"
     echo "  ./lab.sh exam --start                   (Muestra y arranca cronómetro)"
     echo "  ./lab.sh exam easy/exam_001.yml          (Carga estática directamente)"
+}
+
+# ------------------------------------------------------------
+# _list_practice_topics → catálogo de temas del banco (FASE B)
+# ./lab.sh exam --topic (sin tema): lista los temas con conteos.
+# Solo lectura del pool; PyYAML exigido (V-2: corte accionable).
+# ------------------------------------------------------------
+function _list_practice_topics() {
+    require_pyyaml "exam --topic"
+    echo -e "${CYAN}[+] Temas del banco (uso: ./lab.sh exam --topic <tema> [N] [dif]):${NC}"
+    python3 - "$TASK_POOL_FILE" <<'PYTOPICS'
+import sys
+from collections import Counter
+import yaml
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        docs = [d for d in yaml.safe_load_all(f) if isinstance(d, dict)]
+    tasks = docs[-1].get("tasks") if docs else None
+except Exception:
+    tasks = None
+if not isinstance(tasks, list) or not tasks:
+    print("[-] banco ilegible (diagnostico: core/valida_banco.sh)")
+    sys.exit(0)
+cnt = Counter(str(t.get("topic")) for t in tasks if isinstance(t, dict) and t.get("topic"))
+sin = sum(1 for t in tasks if isinstance(t, dict) and not t.get("topic"))
+if not cnt:
+    print("[-] el banco no tiene campo topic (aplica la FASE A de v2.0.1)")
+    sys.exit(0)
+for k, v in sorted(cnt.items()):
+    print("    %-14s %d tarea(s)" % (k, v))
+if sin:
+    print("    (%d tarea(s) sin topic)" % sin)
+PYTOPICS
+    echo ""
 }
 
 # ------------------------------------------------------------
