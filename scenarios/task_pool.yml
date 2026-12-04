@@ -24,6 +24,11 @@
 #  ESQUEMA de cada tarea:
 #   - id          → identificador único de la tarea
 #   - difficulty  → easy | medium | hard (peso del generador)
+#   - topic       → tema del banco (v2.0.1): packages (paquetes y
+#                   servicios de sistema), users, cron, storage,
+#                   selinux, firewall, repos, files, vault, galaxy,
+#                   timesync, web_lb, control_flow.
+#                   Obligatorio (puerta 6/6 valida_banco).
 #   - description → el enunciado que ve el alumno
 #   - checks      → type/name/path con el contrato de
 #                   core/checkers/ (uno o varios por tarea)
@@ -32,42 +37,49 @@
 tasks:
   # ---------- EASY ----------
   - id: rand_pkg_httpd
+    topic: packages
     difficulty: easy
     description: "Instalar el servidor web httpd"
     checks:
       - type: package
         name: httpd
   - id: rand_svc_httpd
+    topic: packages
     difficulty: easy
     description: "Habilitar y arrancar el servicio httpd"
     checks:
       - type: service
         name: httpd
   - id: rand_user_deploy
+    topic: users
     difficulty: easy
     description: "Crear el usuario 'deployer'"
     checks:
       - type: user
         name: deployer
   - id: rand_pkg_vsftpd
+    topic: packages
     difficulty: easy
     description: "Instalar el servidor FTP vsftpd"
     checks:
       - type: package
         name: vsftpd
   - id: rand_pkg_mariadb
+    topic: packages
     difficulty: easy
     description: "Instalar el servidor de base de datos mariadb-server"
     checks:
       - type: package
         name: mariadb-server
   - id: rand_user_webmaster
+    topic: users
     difficulty: easy
     description: "Crear el usuario 'webmaster'"
     checks:
       - type: user
         name: webmaster
   - id: rand_group_devs
+    topic: users
     difficulty: easy
     description: "Crear el grupo 'developers' con GID 3000"
     checks:
@@ -76,6 +88,7 @@ tasks:
         path: "3000"
   # ---------- MEDIUM ----------
   - id: med_pkg_svc_chrony
+    topic: packages
     difficulty: medium
     description: "Instalar chrony y dejar el servicio chronyd activo"
     checks:
@@ -84,6 +97,7 @@ tasks:
       - type: service
         name: chronyd
   - id: med_pkg_svc_vsftpd
+    topic: packages
     difficulty: medium
     description: "Instalar vsftpd y dejar el servicio vsftpd activo"
     checks:
@@ -92,6 +106,7 @@ tasks:
       - type: service
         name: vsftpd
   - id: med_user_app
+    topic: users
     difficulty: medium
     description: "Crear el usuario 'appuser' con UID 2500"
     checks:
@@ -100,12 +115,14 @@ tasks:
         path: "2500"
   # ---------- HARD ----------
   - id: hard_lvm_vg
+    topic: storage
     difficulty: hard
     description: "Crear un Volume Group 'vg_' + nombre del nodo (node1 -> vg_node1, node2 -> vg_node2, node3 -> vg_node3) en el disco extra del nodo (node1:/dev/loop0, node2:/dev/loop2, node3:/dev/loop4)"
     checks:
       - type: lvm
         name: /dev/vg___NODE__
   - id: hard_lvm_full
+    topic: storage
     difficulty: hard
     description: "Crear VG 'vg_' + nombre del nodo (node1 -> vg_node1, node2 -> vg_node2, node3 -> vg_node3) en el disco extra del nodo (node1:/dev/loop0, node2:/dev/loop2, node3:/dev/loop4), LV 'lv_data' de 300MB, formatearlo ext4 y montarlo en /mnt/datos"
     checks:
@@ -120,6 +137,7 @@ tasks:
         name: /mnt/datos
         path: /dev/vg___NODE__/lv_data
   - id: hard_cron
+    topic: cron
     difficulty: hard
     description: "Programar cron para ansible que ejecute '/usr/bin/echo backup'"
     checks:
@@ -127,6 +145,7 @@ tasks:
         name: "/usr/bin/echo backup"
         path: ansible
   - id: hard_cron_root
+    topic: cron
     difficulty: hard
     description: "Programar cron para root que ejecute '/usr/local/bin/backup.sh'"
     checks:
@@ -140,6 +159,7 @@ tasks:
   # community.general.sefcontext (instalada en la imagen) o
   # command/shell con semanage fcontext -a.
   - id: medium_fcontext_web
+    topic: selinux
     difficulty: medium
     description: >-
       SELinux: crea el directorio /web con un fichero index.html
@@ -157,6 +177,7 @@ tasks:
   # cae siempre en el EX294. La corrección valida ESTADO en los
   # 3 nodos + estructura del playbook en el control.
   - id: hard_block_rescue
+    topic: control_flow
     difficulty: hard
     description: >-
       Ansible avanzado: en el nodo control crea el playbook
@@ -181,12 +202,14 @@ tasks:
   # selinux_fcontext. Nombres/GIDs/UIDs/rutas nuevos para no pisar
   # ninguna tarea previa (regla de combinabilidad del pool).
   - id: rand_pkg_nfsutils
+    topic: packages
     difficulty: easy
     description: "Instalar los utilitarios de cliente NFS (nfs-utils)"
     checks:
       - type: package
         name: nfs-utils
   - id: rand_group_qa
+    topic: users
     difficulty: easy
     description: "Crear el grupo 'qa' con GID 3100"
     checks:
@@ -194,6 +217,7 @@ tasks:
         name: qa
         path: "3100"
   - id: med_user_dbadmin
+    topic: users
     difficulty: medium
     description: "Crear el usuario 'dbadmin' con UID 2700"
     checks:
@@ -201,6 +225,7 @@ tasks:
         name: dbadmin
         path: "2700"
   - id: med_pkg_svc_samba
+    topic: packages
     difficulty: medium
     description: "Instalar samba y dejar el servicio smb activo"
     checks:
@@ -209,6 +234,7 @@ tasks:
       - type: service
         name: smb
   - id: hard_cron_purge
+    topic: cron
     difficulty: hard
     description: "Programar cron para root que ejecute '/usr/local/bin/purge.sh'"
     checks:
@@ -216,6 +242,7 @@ tasks:
         name: "/usr/local/bin/purge.sh"
         path: root
   - id: hard_fcontext_multi
+    topic: selinux
     difficulty: hard
     description: >-
       SELinux: crea los directorios /srv/tools y /srv/incoming con un
@@ -243,12 +270,14 @@ tasks:
   # Contenidos y modos literales en el enunciado: el alumno ve
   # exactamente lo que el checker exige.
   - id: rand_pkg_wget
+    topic: packages
     difficulty: easy
     description: "Instalar la utilidad de descargas wget"
     checks:
       - type: package
         name: wget
   - id: rand_group_ops
+    topic: users
     difficulty: easy
     description: "Crear el grupo 'ops' con GID 3200"
     checks:
@@ -256,6 +285,7 @@ tasks:
         name: ops
         path: "3200"
   - id: med_pkg_svc_postfix
+    topic: packages
     difficulty: medium
     description: "Instalar postfix y dejar el servicio postfix activo"
     checks:
@@ -264,6 +294,7 @@ tasks:
       - type: service
         name: postfix
   - id: med_file_motd
+    topic: files
     difficulty: medium
     description: "En cada nodo, dejar escrito /etc/motd con el aviso 'Acceso monitorizado' (el fichero debe contener ese texto)"
     checks:
@@ -271,6 +302,7 @@ tasks:
         name: "Acceso monitorizado"
         path: /etc/motd
   - id: hard_file_precheck
+    topic: files
     difficulty: hard
     description: "Despliega en cada nodo el script /usr/local/bin/precheck.sh que empiece por la linea '#!/bin/bash' y deja sus permisos en 750"
     checks:
@@ -281,6 +313,7 @@ tasks:
         name: "750"
         path: /usr/local/bin/precheck.sh
   - id: hard_perms_setgid
+    topic: files
     difficulty: hard
     description: "Crea el grupo 'proj' y el directorio /srv/proyectos propiedad del grupo proj con permisos 2770 (setgid)"
     checks:
@@ -290,12 +323,14 @@ tasks:
 
   # ---------- MEDIUM: huecos del examen real (intel EX294, LOTE 40) ----------
   - id: med_repo_docker
+    topic: repos
     difficulty: medium
     description: "Configura en todos los nodos el repositorio 'docker-ce-stable' apuntando al repo estable de Docker para EL10 (centos/10), con su gpgkey y habilitado"
     checks:
       - type: repo
         name: docker-ce-stable
   - id: med_firewall_port
+    topic: firewall
     difficulty: medium
     description: "Abre de forma PERMANENTE el puerto 8081/tcp en la zona public de todos los nodos"
     checks:
@@ -303,6 +338,7 @@ tasks:
         name: "8081/tcp"
         path: public
   - id: med_symlink_web
+    topic: files
     difficulty: medium
     description: "Crea en todos los nodos el enlace simbolico /opt/web que apunte a /srv/webapp"
     checks:
@@ -310,12 +346,14 @@ tasks:
         name: /srv/webapp
         path: /opt/web
   - id: med_galaxy_reqs
+    topic: galaxy
     difficulty: medium
     description: "En control: crea /home/ansible/requirements.yml que declare la coleccion community.crypto e instalala con ansible-galaxy"
     checks:
       - type: galaxy
         name: "collection:community.crypto"
   - id: med_chrony_conf
+    topic: timesync
     difficulty: medium
     description: "Instala chrony en todos los nodos, configura el servidor NTP pool.ntp.org en /etc/chrony.conf y deja chronyd activo"
     checks:
@@ -326,6 +364,7 @@ tasks:
       - type: service
         name: chronyd
   - id: med_vault_create
+    topic: vault
     difficulty: medium
     description: "En control: crea el vault /home/ansible/vault_app.yml con la variable app_secret=VaultEx294, cifrado con la contraseña del laboratorio"
     checks:
@@ -333,6 +372,7 @@ tasks:
         name: app_secret
         path: /home/ansible/vault_app.yml
   - id: hard_vault_rekey
+    topic: vault
     difficulty: hard
     description: "En control: prepara el vault /home/ansible/vault_ops.yml (variable ops_secret=RekeyEx294) cifrandolo con la contraseña vieja de /home/ansible/.pass_old y hazle rekey a la contraseña del laboratorio"
     checks:
@@ -340,6 +380,7 @@ tasks:
         name: ops_secret
         path: /home/ansible/vault_ops.yml
   - id: hard_timesync_role
+    topic: timesync
     difficulty: hard
     description: "En control: instala la coleccion redhat.rhel_system_roles desde galaxy y aplica su rol timesync en los nodos para sincronizar contra pool.ntp.org"
     checks:
@@ -348,6 +389,7 @@ tasks:
       - type: timesync
         name: pool.ntp.org
   - id: hard_haproxy_bal
+    topic: web_lb
     difficulty: hard
     description: "Instala haproxy en todos los nodos, configuralo para balancear por round-robin en el puerto 8080 hacia el httpd de node1, node2 y node3 (puerto 80) y deja el servicio activo"
     checks:
