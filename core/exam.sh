@@ -305,6 +305,15 @@ function _list_available_exams() {
 # Si un tema no llega a cuota: avisa y cubre con lo que hay.
 # ------------------------------------------------------------
 function _build_ex294_exam() {
+    # hotfix v2.0.1 (bateria r2 [3]): respaldo del examen vigente
+    # ANTES de regenerar; la post-condicion lo restaura si la
+    # generacion falla -- nunca queda un current_exam.yml
+    # truncado a 0 bytes (anti-trampa: --start mira el fichero).
+    CURRENT_EXAM_BAK=""
+    if [ -s "$CURRENT_EXAM_FILE" ]; then
+        CURRENT_EXAM_BAK="$(mktemp /tmp/exam_bak_XXXXXX)"
+        cp -f "$CURRENT_EXAM_FILE" "$CURRENT_EXAM_BAK"
+    fi
     python3 << PYEOF3 > "$CURRENT_EXAM_FILE"
 import yaml, random, sys
 try:
@@ -347,6 +356,18 @@ for t in seleccion:
         item = {"task_id": t["id"]}; item.update(c); exam["checks"].append(item)
 print(yaml.dump(exam, default_flow_style=False, sort_keys=False, width=1000, allow_unicode=True))
 PYEOF3
+    if [ ! -s "$CURRENT_EXAM_FILE" ]; then
+        # hotfix v2.0.1: misma garantia que exam_random.sh -- si
+        # la generacion fallo, se restaura el examen anterior.
+        if [ -n "${CURRENT_EXAM_BAK:-}" ] && [ -s "$CURRENT_EXAM_BAK" ]; then
+            mv -f "$CURRENT_EXAM_BAK" "$CURRENT_EXAM_FILE"
+        else
+            rm -f "$CURRENT_EXAM_FILE"
+        fi
+        echo -e "${RED}[-] Error: Python no genero el examen (salida vacia).${NC}"; exit 1
+    fi
+    if [ -n "${CURRENT_EXAM_BAK:-}" ]; then rm -f "$CURRENT_EXAM_BAK"; fi
+    CURRENT_EXAM_BAK=""
 }
 
 function _list_practice_topics() {

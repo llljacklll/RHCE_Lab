@@ -92,6 +92,15 @@ function generate_random_exam() {
     fi
 
     echo -e "${CYAN}[+] Generando examen aleatorio (${num_tasks} tareas, dificultad ${difficulty})...${NC}"
+    # hotfix v2.0.1 (bateria r2 [3]): respaldo del examen vigente
+    # ANTES de regenerar; la post-condicion lo restaura si la
+    # generacion falla -- nunca queda un current_exam.yml
+    # truncado a 0 bytes (anti-trampa: --start mira el fichero).
+    CURRENT_EXAM_BAK=""
+    if [ -s "$CURRENT_EXAM_FILE" ]; then
+        CURRENT_EXAM_BAK="$(mktemp /tmp/exam_bak_XXXXXX)"
+        cp -f "$CURRENT_EXAM_FILE" "$CURRENT_EXAM_BAK"
+    fi
 
     # ------------------------------------------------------------
     # El trabajo pesado lo hace Python (tiene YAML de verdad).
@@ -164,7 +173,21 @@ PYEOF2
     # corrupto...) el fichero queda vacío o ni existe. -s =
     # "existe Y pesa más de 0 bytes". Se comprueba ANTES de
     # presumir de éxito.
-    if [ ! -s "$CURRENT_EXAM_FILE" ]; then echo -e "${RED}[-] Error: Python no genero el examen.${NC}"; exit 1; fi
+    if [ ! -s "$CURRENT_EXAM_FILE" ]; then
+        # hotfix v2.0.1 (bateria r2 [3]): la generacion fallida
+        # restaura el examen anterior (o lo elimina si no lo
+        # habia) ANTES de salir: el estado jamas queda a 0 bytes.
+        if [ -n "${CURRENT_EXAM_BAK:-}" ] && [ -s "$CURRENT_EXAM_BAK" ]; then
+            mv -f "$CURRENT_EXAM_BAK" "$CURRENT_EXAM_FILE"
+            echo -e "${YELLOW}[!] Generacion fallida: examen anterior restaurado intacto.${NC}"
+        else
+            rm -f "$CURRENT_EXAM_FILE"
+            echo -e "${YELLOW}[!] Generacion fallida: no habia examen previo que conservar.${NC}"
+        fi
+        echo -e "${RED}[-] Error: Python no genero el examen.${NC}"; exit 1
+    fi
+    if [ -n "${CURRENT_EXAM_BAK:-}" ]; then rm -f "$CURRENT_EXAM_BAK"; fi
+    CURRENT_EXAM_BAK=""
 
     # grep -c 'task_id:' cuenta las LÍNEAS con task_id:
     # exactamente una por check → el total de puntos de
