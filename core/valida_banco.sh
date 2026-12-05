@@ -126,6 +126,11 @@ if not tipos:
     fail("core/checkers/", "?", "C3 no encuentro plugins check_*.sh")
 
 DIFS = ("easy", "medium", "hard")
+TOPICS = set([
+    "packages", "users", "cron", "storage", "selinux",
+    "firewall", "repos", "files", "vault", "galaxy",
+    "timesync", "web_lb", "control_flow",
+])
 
 def lvm_warn(path, c):
     # dictamen 14B: WARN con fichero y linea, nunca FAIL
@@ -290,6 +295,9 @@ else:
                 if tid in ids:
                     fail(POOL, "?", "B id duplicado en pool: %s" % tid)
                 ids.add(tid)
+                if t.get("topic") not in TOPICS:
+                    fail(POOL, "?", "B topic ausente o fuera de catalogo "
+                         "en %s: %r" % (tid, t.get("topic")))
                 if t.get("difficulty") not in DIFS:
                     fail(POOL, "?", "B difficulty rara en %s: %r"
                          % (tid, t.get("difficulty")))

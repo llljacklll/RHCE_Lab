@@ -40,6 +40,7 @@ function generate_random_exam() {
     # "var, y si está vacía/sin definir, x".
     local num_tasks="${1:-3}"
     local difficulty="${2:-mixed}"
+    local topic="${3:-}"   # FASE B v2.0.1: filtro por tema (practica)
 
     # Permite: --random hard == --random 3 hard ==
     # --random hard 3. Si $1 es en realidad una dificultad
@@ -91,6 +92,15 @@ function generate_random_exam() {
     fi
 
     echo -e "${CYAN}[+] Generando examen aleatorio (${num_tasks} tareas, dificultad ${difficulty})...${NC}"
+    # hotfix v2.0.1 (bateria r2 [3]): respaldo del examen vigente
+    # ANTES de regenerar; la post-condicion lo restaura si la
+    # generacion falla -- nunca queda un current_exam.yml
+    # truncado a 0 bytes (anti-trampa: --start mira el fichero).
+    CURRENT_EXAM_BAK=""
+    if [ -s "$CURRENT_EXAM_FILE" ]; then
+        CURRENT_EXAM_BAK="$(mktemp /tmp/exam_bak_XXXXXX)"
+        cp -f "$CURRENT_EXAM_FILE" "$CURRENT_EXAM_BAK"
+    fi
 
     # ------------------------------------------------------------
     # El trabajo pesado lo hace Python (tiene YAML de verdad).
@@ -129,11 +139,26 @@ if not tasks: print("ERROR: No hay tareas", file=sys.stderr); sys.exit(1)
 dif = "$difficulty"
 if dif in ("easy", "medium", "hard"):
     tasks = [t for t in tasks if str(t.get("difficulty", "easy")).lower() == dif]
+topic = "$topic"   # FASE B: "" en --random, tema en --topic
+if topic:
+    con_topic = [t for t in tasks if t.get("topic")]
+    if not con_topic:
+        print("ERROR: banco sin campo topic (aplica la FASE A de v2.0.1)", file=sys.stderr); sys.exit(1)
+    tasks = [t for t in con_topic if str(t.get("topic")).lower() == topic.lower()]
+    if not tasks:
+        disponibles = sorted({str(t.get("topic")) for t in con_topic})
+        print("ERROR: sin tareas del topic '" + topic + "' (disponibles: " + ", ".join(disponibles) + ")", file=sys.stderr); sys.exit(1)
 if not tasks: print("ERROR: No hay tareas de dificultad " + dif, file=sys.stderr); sys.exit(1)
 if $num_tasks > len(tasks):
-    print("[!] Aviso: el banco solo tiene " + str(len(tasks)) + " tareas de esa dificultad; se sortean " + str(len(tasks)) + ".", file=sys.stderr)
+    print("[!] Aviso: el banco solo tiene " + str(len(tasks)) + " tareas disponibles; se sortean " + str(len(tasks)) + ".", file=sys.stderr)
 selected = random.sample(tasks, min($num_tasks, len(tasks)))
-exam = {"id": "random_exam", "difficulty": dif, "title": "Examen Aleatorio RHCE", "time_limit": 15 * len(selected), "tasks": [], "checks": []}
+if topic:
+    eid = "practice_" + topic
+    titulo = "Práctica RHCE: " + topic
+else:
+    eid = "random_exam"
+    titulo = "Examen Aleatorio RHCE"
+exam = {"id": eid, "difficulty": dif, "title": titulo, "time_limit": 15 * len(selected), "tasks": [], "checks": []}
 for t in selected:
     exam["tasks"].append({"id": t["id"], "description": t["description"]})
     for c in t.get("checks", []): item = {"task_id": t["id"]}; item.update(c); exam["checks"].append(item)
@@ -148,7 +173,21 @@ PYEOF2
     # corrupto...) el fichero queda vacío o ni existe. -s =
     # "existe Y pesa más de 0 bytes". Se comprueba ANTES de
     # presumir de éxito.
-    if [ ! -s "$CURRENT_EXAM_FILE" ]; then echo -e "${RED}[-] Error: Python no genero el examen.${NC}"; exit 1; fi
+    if [ ! -s "$CURRENT_EXAM_FILE" ]; then
+        # hotfix v2.0.1 (bateria r2 [3]): la generacion fallida
+        # restaura el examen anterior (o lo elimina si no lo
+        # habia) ANTES de salir: el estado jamas queda a 0 bytes.
+        if [ -n "${CURRENT_EXAM_BAK:-}" ] && [ -s "$CURRENT_EXAM_BAK" ]; then
+            mv -f "$CURRENT_EXAM_BAK" "$CURRENT_EXAM_FILE"
+            echo -e "${YELLOW}[!] Generacion fallida: examen anterior restaurado intacto.${NC}"
+        else
+            rm -f "$CURRENT_EXAM_FILE"
+            echo -e "${YELLOW}[!] Generacion fallida: no habia examen previo que conservar.${NC}"
+        fi
+        echo -e "${RED}[-] Error: Python no genero el examen.${NC}"; exit 1
+    fi
+    if [ -n "${CURRENT_EXAM_BAK:-}" ]; then rm -f "$CURRENT_EXAM_BAK"; fi
+    CURRENT_EXAM_BAK=""
 
     # grep -c 'task_id:' cuenta las LÍNEAS con task_id:
     # exactamente una por check → el total de puntos de
