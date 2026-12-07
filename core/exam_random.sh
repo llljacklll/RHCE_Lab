@@ -34,6 +34,37 @@
 #    sale por defecto a 3).
 # ============================================================
 
+# ------------------------------------------------------------------
+# FASE D (v2.0.1): instalacion ATOMICA de current_exam.yml.
+# Recibe un temporal YA escrito en el MISMO directorio que
+# current_exam.yml, lo valida (existe, no vacio, YAML con tasks y
+# checks) y solo entonces lo instala con mv: mismo directorio =>
+# mismo filesystem => rename(2) atomico. O entra el examen nuevo
+# COMPLETO, o el anterior queda INTACTO; en cualquier fallo se
+# borra el temporal y se devuelve 1 sin tocar el examen vigente.
+# ------------------------------------------------------------------
+_atomic_install_tmp() {
+    local _tmp="$1" _modo
+    if [ ! -s "$_tmp" ]; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: la generacion produjo un fichero vacio; examen anterior intacto.${NC}"
+        return 1
+    fi
+    if ! python3 -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d.get('tasks') and d.get('checks') else 1)" "$_tmp" >/dev/null 2>&1; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: el YAML generado no es valido; examen anterior intacto.${NC}"
+        return 1
+    fi
+    _modo="$(stat -c %a "$CURRENT_EXAM_FILE" 2>/dev/null || echo 644)"
+    chmod "$_modo" "$_tmp" 2>/dev/null || true
+    if ! mv -f "$_tmp" "$CURRENT_EXAM_FILE"; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: fallo el rename atomico; examen anterior intacto.${NC}"
+        return 1
+    fi
+    return 0
+}
+
 function generate_random_exam() {
     # Argumentos opcionales con valores por defecto: 3
     # tareas de cualquier dificultad (mixed). ${var:-x} =
@@ -74,16 +105,16 @@ function generate_random_exam() {
     require_file_exists "$TASK_POOL_FILE" "No existe task_pool.yml"
 
     # ---------- V-2 (14C-b): guardianes antes del sorteo ----------
-    # El bloque python de abajo redirige '> "$CURRENT_EXAM_FILE"' :
-    # el fichero se TRUNCA antes de que python corra. Un intento
-    # fallido (PyYAML ausente, pool corrupto) no solo aborta: ademas
-    # destruye el examen generado antes y deja un residuo vacio que
-    # el [ -f ] de --start aceptaria. Cortar ANTES de tocar nada:
+    # FASE D (v2.0.1): el bloque python de abajo ya NO redirige a
+    # current_exam.yml: escribe en un temporal del mismo directorio
+    # y la instalacion es atomica (rename). El examen vigente no se
+    # toca hasta que el temporal supera la validacion. Los guardianes
+    # de pre-vuelo se mantienen para fallar pronto y con mensaje
+    # accionable:
     #   1. require_pyyaml: mensaje accionable en vez de traceback.
     #   2. pre-flight del pool: YAML valido, NO vacio y raiz mapping
-    #      (dictamen #8). Si no, no se toca current_exam.yml
+    #      (dictamen #8). Si no, no se sortea nada
     #      (diagnostico: core/valida_banco.sh).
-    #      toca current_exam.yml (diagnostico: core/valida_banco.sh).
     require_pyyaml "exam --random"
     if ! python3 -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d else 1)" "$TASK_POOL_FILE" >/dev/null 2>&1; then
         echo -e "${RED}[-] task_pool.yml no es YAML valido; no se sortea.${NC}"
@@ -92,15 +123,14 @@ function generate_random_exam() {
     fi
 
     echo -e "${CYAN}[+] Generando examen aleatorio (${num_tasks} tareas, dificultad ${difficulty})...${NC}"
-    # hotfix v2.0.1 (bateria r2 [3]): respaldo del examen vigente
-    # ANTES de regenerar; la post-condicion lo restaura si la
-    # generacion falla -- nunca queda un current_exam.yml
-    # truncado a 0 bytes (anti-trampa: --start mira el fichero).
-    CURRENT_EXAM_BAK=""
-    if [ -s "$CURRENT_EXAM_FILE" ]; then
-        CURRENT_EXAM_BAK="$(mktemp /tmp/exam_bak_XXXXXX)"
-        cp -f "$CURRENT_EXAM_FILE" "$CURRENT_EXAM_BAK"
-    fi
+    # FASE D (v2.0.1): generacion ATOMICA. El heredoc de abajo NO
+    # toca current_exam.yml: escribe en un temporal DEL MISMO
+    # DIRECTORIO (mismo filesystem => el mv final es un rename
+    # atomico). Antes limpia temporales huerfanos (p.ej. de un
+    # SIGKILL). El examen vigente jamas se trunca.
+    _EXAM_DIR="$(dirname "$CURRENT_EXAM_FILE")"
+    rm -f "${_EXAM_DIR}"/.exam_new.* "${_EXAM_DIR}"/.exam_pre.* 2>/dev/null || true
+    _EXAM_TMP="$(mktemp "${_EXAM_DIR}/.exam_new.XXXXXX")" || { echo -e "${RED}[-] Error: mktemp fallo en ${_EXAM_DIR}; examen anterior intacto.${NC}"; exit 1; }
 
     # ------------------------------------------------------------
     # El trabajo pesado lo hace Python (tiene YAML de verdad).
@@ -129,7 +159,7 @@ function generate_random_exam() {
     # errores de python van a stderr, así que llegan a
     # pantalla aunque el stdout esté redirigido al fichero.
     # ------------------------------------------------------------
-    python3 << PYEOF2 > "$CURRENT_EXAM_FILE"
+    python3 << PYEOF2 > "$_EXAM_TMP"
 import yaml, random, sys
 try:
     with open("$TASK_POOL_FILE") as f: pool = yaml.safe_load(f)
@@ -169,25 +199,10 @@ for t in selected:
 print(yaml.dump(exam, default_flow_style=False, sort_keys=False, width=1000, allow_unicode=True))
 PYEOF2
 
-    # Post-condición: si Python falló (PyYAML ausente, banco
-    # corrupto...) el fichero queda vacío o ni existe. -s =
-    # "existe Y pesa más de 0 bytes". Se comprueba ANTES de
-    # presumir de éxito.
-    if [ ! -s "$CURRENT_EXAM_FILE" ]; then
-        # hotfix v2.0.1 (bateria r2 [3]): la generacion fallida
-        # restaura el examen anterior (o lo elimina si no lo
-        # habia) ANTES de salir: el estado jamas queda a 0 bytes.
-        if [ -n "${CURRENT_EXAM_BAK:-}" ] && [ -s "$CURRENT_EXAM_BAK" ]; then
-            mv -f "$CURRENT_EXAM_BAK" "$CURRENT_EXAM_FILE"
-            echo -e "${YELLOW}[!] Generacion fallida: examen anterior restaurado intacto.${NC}"
-        else
-            rm -f "$CURRENT_EXAM_FILE"
-            echo -e "${YELLOW}[!] Generacion fallida: no habia examen previo que conservar.${NC}"
-        fi
-        echo -e "${RED}[-] Error: Python no genero el examen.${NC}"; exit 1
-    fi
-    if [ -n "${CURRENT_EXAM_BAK:-}" ]; then rm -f "$CURRENT_EXAM_BAK"; fi
-    CURRENT_EXAM_BAK=""
+    # FASE D: el temporal ya esta completo: validar (existe, no vacio,
+    # YAML con tasks y checks) e instalar con rename atomico. Si algo
+    # falla, se borra el temporal y el examen anterior ni se ha tocado.
+    _atomic_install_tmp "$_EXAM_TMP" || exit 1
 
     # grep -c 'task_id:' cuenta las LÍNEAS con task_id:
     # exactamente una por check → el total de puntos de

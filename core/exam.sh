@@ -1,4 +1,35 @@
 #!/bin/bash
+# ------------------------------------------------------------------
+# FASE D (v2.0.1): instalacion ATOMICA de current_exam.yml.
+# Recibe un temporal YA escrito en el MISMO directorio que
+# current_exam.yml, lo valida (existe, no vacio, YAML con tasks y
+# checks) y solo entonces lo instala con mv: mismo directorio =>
+# mismo filesystem => rename(2) atomico. O entra el examen nuevo
+# COMPLETO, o el anterior queda INTACTO; en cualquier fallo se
+# borra el temporal y se devuelve 1 sin tocar el examen vigente.
+# ------------------------------------------------------------------
+_atomic_install_tmp() {
+    local _tmp="$1" _modo
+    if [ ! -s "$_tmp" ]; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: la generacion produjo un fichero vacio; examen anterior intacto.${NC}"
+        return 1
+    fi
+    if ! python3 -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d.get('tasks') and d.get('checks') else 1)" "$_tmp" >/dev/null 2>&1; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: el YAML generado no es valido; examen anterior intacto.${NC}"
+        return 1
+    fi
+    _modo="$(stat -c %a "$CURRENT_EXAM_FILE" 2>/dev/null || echo 644)"
+    chmod "$_modo" "$_tmp" 2>/dev/null || true
+    if ! mv -f "$_tmp" "$CURRENT_EXAM_FILE"; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: fallo el rename atomico; examen anterior intacto.${NC}"
+        return 1
+    fi
+    return 0
+}
+
 # ============================================================
 #  core/exam.sh — flujo de exámenes y cronómetro anti-trampas
 # ============================================================
@@ -172,7 +203,15 @@ function lab_exam() {
         # único de verdad aunque el original cambie después.
         local exam_path="$SCENARIOS_DIR/$mode"
         require_file_exists "$exam_path" "No se encontró el examen"
-        cp "$exam_path" "$CURRENT_EXAM_FILE"
+        # FASE D: instalacion atomica del examen predefinido: copia a un
+        # temporal del MISMO directorio, validacion y rename. Nunca queda
+        # un examen a medias ni un cp sin comprobar sobre el vigente.
+        _PRE_TMP="$(mktemp "$(dirname "$CURRENT_EXAM_FILE")/.exam_pre.XXXXXX")" || { echo -e "${RED}[-] Error: mktemp fallo; examen anterior intacto.${NC}"; exit 1; }
+        if ! cp -f "$exam_path" "$_PRE_TMP" || ! _atomic_install_tmp "$_PRE_TMP"; then
+            rm -f "$_PRE_TMP" 2>/dev/null
+            echo -e "${RED}[-] Error: no se pudo instalar el examen predefinido; examen anterior intacto.${NC}"
+            exit 1
+        fi
     fi
 
     # Empezar un examen implica ejecutar playbooks contra los
@@ -305,16 +344,15 @@ function _list_available_exams() {
 # Si un tema no llega a cuota: avisa y cubre con lo que hay.
 # ------------------------------------------------------------
 function _build_ex294_exam() {
-    # hotfix v2.0.1 (bateria r2 [3]): respaldo del examen vigente
-    # ANTES de regenerar; la post-condicion lo restaura si la
-    # generacion falla -- nunca queda un current_exam.yml
-    # truncado a 0 bytes (anti-trampa: --start mira el fichero).
-    CURRENT_EXAM_BAK=""
-    if [ -s "$CURRENT_EXAM_FILE" ]; then
-        CURRENT_EXAM_BAK="$(mktemp /tmp/exam_bak_XXXXXX)"
-        cp -f "$CURRENT_EXAM_FILE" "$CURRENT_EXAM_BAK"
-    fi
-    python3 << PYEOF3 > "$CURRENT_EXAM_FILE"
+    # FASE D (v2.0.1): generacion ATOMICA. El heredoc de abajo NO
+    # toca current_exam.yml: escribe en un temporal DEL MISMO
+    # DIRECTORIO (mismo filesystem => el mv final es un rename
+    # atomico). Antes limpia temporales huerfanos (p.ej. de un
+    # SIGKILL). El examen vigente jamas se trunca.
+    _EXAM_DIR="$(dirname "$CURRENT_EXAM_FILE")"
+    rm -f "${_EXAM_DIR}"/.exam_new.* "${_EXAM_DIR}"/.exam_pre.* 2>/dev/null || true
+    _EXAM_TMP="$(mktemp "${_EXAM_DIR}/.exam_new.XXXXXX")" || { echo -e "${RED}[-] Error: mktemp fallo en ${_EXAM_DIR}; examen anterior intacto.${NC}"; exit 1; }
+    python3 << PYEOF3 > "$_EXAM_TMP"
 import yaml, random, sys
 try:
     with open("$TASK_POOL_FILE", encoding="utf-8") as f:
@@ -356,18 +394,10 @@ for t in seleccion:
         item = {"task_id": t["id"]}; item.update(c); exam["checks"].append(item)
 print(yaml.dump(exam, default_flow_style=False, sort_keys=False, width=1000, allow_unicode=True))
 PYEOF3
-    if [ ! -s "$CURRENT_EXAM_FILE" ]; then
-        # hotfix v2.0.1: misma garantia que exam_random.sh -- si
-        # la generacion fallo, se restaura el examen anterior.
-        if [ -n "${CURRENT_EXAM_BAK:-}" ] && [ -s "$CURRENT_EXAM_BAK" ]; then
-            mv -f "$CURRENT_EXAM_BAK" "$CURRENT_EXAM_FILE"
-        else
-            rm -f "$CURRENT_EXAM_FILE"
-        fi
-        echo -e "${RED}[-] Error: Python no genero el examen (salida vacia).${NC}"; exit 1
-    fi
-    if [ -n "${CURRENT_EXAM_BAK:-}" ]; then rm -f "$CURRENT_EXAM_BAK"; fi
-    CURRENT_EXAM_BAK=""
+    # FASE D: el temporal ya esta completo: validar (existe, no vacio,
+    # YAML con tasks y checks) e instalar con rename atomico. Si algo
+    # falla, se borra el temporal y el examen anterior ni se ha tocado.
+    _atomic_install_tmp "$_EXAM_TMP" || exit 1
 }
 
 function _list_practice_topics() {
