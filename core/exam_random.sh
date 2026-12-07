@@ -182,6 +182,17 @@ if not tasks: print("ERROR: No hay tareas de dificultad " + dif, file=sys.stderr
 if $num_tasks > len(tasks):
     print("[!] Aviso: el banco solo tiene " + str(len(tasks)) + " tareas disponibles; se sortean " + str(len(tasks)) + ".", file=sys.stderr)
 selected = random.sample(tasks, min($num_tasks, len(tasks)))
+# FASE D-B (revisor pto.3): jamas hard_lvm_vg y hard_lvm_full juntas
+# (mismo vg_<nodo>): la subsumida se descarta y se repone con otra no
+# elegida del MISMO filtro; si no hay reposicion, avisa y entrega menos.
+subsumidas = {"hard_lvm_vg": "hard_lvm_full"}
+ids_sel = {t["id"] for t in selected}
+fuera = [t["id"] for t in selected if subsumidas.get(t["id"]) in ids_sel]
+if fuera:
+    print("[!] Aviso: subsumida(s) descartada(s) y repuesta(s): " + ", ".join(fuera), file=sys.stderr)
+    selected = [t for t in selected if subsumidas.get(t["id"]) not in ids_sel]
+    resto = [t for t in tasks if t["id"] not in ids_sel and subsumidas.get(t["id"]) not in ids_sel]
+    selected.extend(random.sample(resto, min(len(fuera), len(resto))))
 if topic:
     eid = "practice_" + topic
     titulo = "Práctica RHCE: " + topic

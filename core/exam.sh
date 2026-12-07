@@ -364,7 +364,11 @@ tasks = pool.get("tasks", [])
 if not tasks: print("ERROR: No hay tareas", file=sys.stderr); sys.exit(1)
 if not any(t.get("topic") for t in tasks):
     print("ERROR: banco sin campo topic (aplica la FASE A de v2.0.1)", file=sys.stderr); sys.exit(1)
-CUOTAS = {"packages": 2, "users": 2, "vault": 2, "storage": 2, "cron": 1,
+# FASE D-B (revisor pto.3): hard_lvm_vg y hard_lvm_full persiguen el
+# MISMO objetivo (vg_<nodo>); coexistir en un examen seria puntuar dos
+# veces un mismo VG. Cuota storage 2->1 (nunca coexisten) y cron 1->2
+# para conservar el total de 17 tareas del blueprint.
+CUOTAS = {"packages": 2, "users": 2, "vault": 2, "storage": 1, "cron": 2,
           "selinux": 1, "files": 1, "repos": 1, "galaxy": 1, "timesync": 1,
           "firewall": 1, "web_lb": 1, "control_flow": 1}  # total 17
 por_topic = {}
@@ -385,6 +389,15 @@ for tema, cuota in CUOTAS.items():
     else:
         seleccion.extend(random.sample(disp, cuota))
 if not seleccion: print("ERROR: no se pudo cubrir ninguna cuota", file=sys.stderr); sys.exit(1)
+# FASE D-B: guardián defensivo — por si el banco creciera y una cuota
+# futura volviera a juntarlas: la subsumida se descarta SIEMPRE con
+# aviso (nunca ambas en el mismo examen).
+subsumidas = {"hard_lvm_vg": "hard_lvm_full"}
+ids_sel = {t["id"] for t in seleccion}
+redundantes = [t["id"] for t in seleccion if subsumidas.get(t["id"]) in ids_sel]
+if redundantes:
+    print("[!] Aviso: descartada(s) tarea(s) subsumida(s): " + ", ".join(redundantes), file=sys.stderr)
+    seleccion = [t for t in seleccion if subsumidas.get(t["id"]) not in ids_sel]
 orden = {"easy": 0, "medium": 1, "hard": 2}
 seleccion.sort(key=lambda t: (orden.get(str(t.get("difficulty", "easy")).lower(), 1), t["id"]))
 exam = {"id": "ex294_blueprint", "difficulty": "ex294", "title": "Simulacro EX294 (blueprint v2.0.1)", "time_limit": 240, "tasks": [], "checks": []}
