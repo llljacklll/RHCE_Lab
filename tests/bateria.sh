@@ -9,6 +9,11 @@
 # id+description): se computan cruzando ids con task_pool.yml.
 # B0 entorno · B2.5 contrato · B1 sintaxis · B2 YAML · B3 ex294
 # B4 modos · B5 LVM · B6 atomicidad · B7 higiene · B8 cierre
+# rev r2 (revisión externa): toda generación satisfactoria exige RC=0 —
+# una generación fallida no puede validarse leyendo el examen anterior
+# que la atomicidad conserva; B6 exige rc!=0 explícito; la higiene
+# detecta los temporales reales .exam_new.*/.exam_pre.*; B2 parsea los
+# YAML de directorios ocultos (os.walk, p.ej. .github/workflows).
 # =====================================================================
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -98,7 +103,7 @@ PYEOF
 }
 
 tmp_higiene(){
-  find state/ -maxdepth 1 -type f \( -name '*tmp*' -o -name '*.swp' -o -name '*partial*' -o -name '*bak*' -o -name 'current_exam.yml.*' -o -name '*.new' -o -name '*nuevo*' \) 2>/dev/null
+  find state/ -maxdepth 1 -type f \( -name '.exam_new.*' -o -name '.exam_pre.*' -o -name '*tmp*' -o -name '*.swp' -o -name '*partial*' -o -name '*bak*' -o -name 'current_exam.yml.*' -o -name '*.new' -o -name '*nuevo*' \) 2>/dev/null
 }
 
 echo "== B0: entorno =="
@@ -125,12 +130,17 @@ done < <(find . -type f -name '*.sh' -not -path './.git/*' | sort)
 
 echo "== B2: YAML (todos los .yml/.yaml del repo parsean) =="
 B2=$(python3 - <<'PYEOF'
-import glob, yaml
+import os, yaml
 malos = []
-fichs = sorted(set(glob.glob('**/*.yml', recursive=True) + glob.glob('**/*.yaml', recursive=True)))
+fichs = []
+for root, dirs, files in os.walk('.'):
+    if '.git' in dirs:
+        dirs.remove('.git')
+    for f in files:
+        if f.endswith(('.yml', '.yaml')):
+            fichs.append(os.path.join(root, f))
+fichs = sorted(set(fichs))
 for f in fichs:
-    if '/.git/' in f:
-        continue
     try:
         list(yaml.safe_load_all(open(f, encoding='utf-8')))
     except Exception as e:
@@ -140,7 +150,7 @@ for m in malos:
     print('  MALO ' + m)
 PYEOF
 )
-echo "$B2" | head -1 | grep -q 'YML_MALOS=0' && ok "B2: $(echo "$B2" | head -1) — todos parsean" || { ko "B2: hay YAML inválidos"; echo "$B2"; }
+echo "$B2" | head -1 | grep -q 'YML_MALOS=0' && ok "B2: $(echo "$B2" | head -1) — todos parsean (os.walk incluye dir. ocultos, p.ej. .github/workflows)" || { ko "B2: hay YAML inválidos"; echo "$B2"; }
 
 echo "== B2.5: contrato del entrypoint (lab.sh exam genera de verdad) =="
 gen --random 2
@@ -161,7 +171,7 @@ for i in 1 2 3; do
   R=$(resumen)
   T=$(fld "$R" TASKS); L=$(fld "$R" LVM); TM=$(fld "$R" TIME); IDF=$(fld "$R" ID); CK=$(fld "$R" CHECKS)
   TP=$(fld "$R" TOPICS); PL=$(fld "$R" POOL); MB=$(fld "$R" MAPBAD)
-  if [ "$T" = 17 ] && [ "${L:-9}" -le 1 ] && [ "$TM" = 240 ] && [ "$IDF" = ex294_blueprint ] && [ "${CK:-0}" -gt 0 ]; then
+  if [ "$RC" = 0 ] && [ "$T" = 17 ] && [ "${L:-9}" -le 1 ] && [ "$TM" = 240 ] && [ "$IDF" = ex294_blueprint ] && [ "${CK:-0}" -gt 0 ]; then
     if [ "${PL:-0}" -gt 0 ] && [ "${MB:-0}" -eq 0 ]; then
       [ "$TP" = 13 ] && ok "B3/$i: $R" || ko "B3/$i: TOPICS distinto de 13 · $R"
     else
@@ -175,7 +185,7 @@ done
 echo "== B4: modos --topic y --random =="
 gen --topic cron 3
 R=$(resumen); T=$(fld "$R" TASKS); TP=$(fld "$R" TOPICS); TMAS=$(fld "$R" TEMAS); PL=$(fld "$R" POOL); MB=$(fld "$R" MAPBAD)
-if [ "$T" = 3 ]; then
+if [ "$RC" = 0 ] && [ "$T" = 3 ]; then
   if [ "${PL:-0}" -gt 0 ] && [ "${MB:-0}" -eq 0 ] && [ "$TP" = 1 ] && [ "$TMAS" = cron ]; then
     ok "B4: --topic cron 3 → $R"
   else
@@ -188,31 +198,37 @@ fi
 gen --topic storage 3
 R=$(resumen); T=$(fld "$R" TASKS)
 AVISO=$(echo "$OUT" | grep -i 'subsumida' | head -1)
-if [ "$T" = 1 ] && [ -n "$AVISO" ]; then
+if [ "$RC" = 0 ] && [ "$T" = 1 ] && [ -n "$AVISO" ]; then
   ok "B4: --topic storage 3 → $R (guardián: $AVISO)"
 else
   ko "B4: --topic storage 3 rc=$RC · $R · aviso: ${AVISO:-<ninguno>}"
 fi
+TMPS=$(tmp_higiene)
+[ -z "$TMPS" ] && ok "B4: sin temporales tras el guardián de subsumidas" || ko "B4: temporales tras el guardián: $TMPS"
 
 for n in 2 3 3; do
   gen --random $n
   R=$(resumen); T=$(fld "$R" TASKS); L=$(fld "$R" LVM)
-  if [ "$T" = "$n" ] && [ "${L:-9}" -le 1 ]; then ok "B4: --random $n → $R"; else ko "B4: --random $n rc=$RC · $R"; fi
+  if [ "$RC" = 0 ] && [ "$T" = "$n" ] && [ "${L:-9}" -le 1 ]; then ok "B4: --random $n → $R"; else ko "B4: --random $n rc=$RC · $R"; fi
 done
 gen --random 3 mixed
 R=$(resumen); T=$(fld "$R" TASKS); L=$(fld "$R" LVM)
-if [ "$T" = 3 ] && [ "${L:-9}" -le 1 ]; then ok "B4: --random 3 mixed → $R"; else ko "B4: --random 3 mixed rc=$RC · $R"; fi
+if [ "$RC" = 0 ] && [ "$T" = 3 ] && [ "${L:-9}" -le 1 ]; then ok "B4: --random 3 mixed → $R"; else ko "B4: --random 3 mixed rc=$RC · $R"; fi
 
 echo "== B5: LVM sin coexistencia (10 aleatorios + 3 storage) =="
 for i in $(seq 1 10); do
   gen --random 3
   R=$(resumen); L=$(fld "$R" LVM); T=$(fld "$R" TASKS)
-  if [ "${L:-9}" -le 1 ] && [ "$T" = 3 ]; then ok "B5/$i: $R"; else ko "B5/$i: $R"; fi
+  if [ "$RC" = 0 ] && [ "${L:-9}" -le 1 ] && [ "$T" = 3 ]; then ok "B5/$i: $R"; else ko "B5/$i: rc=$RC · $R"; fi
+  TMPS=$(tmp_higiene)
+  [ -z "$TMPS" ] || ko "B5/$i: temporales: $TMPS"
 done
 for i in 1 2 3; do
   gen --topic storage 3
   R=$(resumen); L=$(fld "$R" LVM); T=$(fld "$R" TASKS)
-  if [ "${L:-9}" -le 1 ] && [ "$T" = 1 ]; then ok "B5/storage-$i: $R"; else ko "B5/storage-$i: $R"; fi
+  if [ "$RC" = 0 ] && [ "${L:-9}" -le 1 ] && [ "$T" = 1 ]; then ok "B5/storage-$i: $R"; else ko "B5/storage-$i: rc=$RC · $R"; fi
+  TMPS=$(tmp_higiene)
+  [ -z "$TMPS" ] || ko "B5/storage-$i: temporales: $TMPS"
 done
 
 echo "== B6: atomicidad (sorteo fallido no toca el examen) =="
@@ -221,13 +237,10 @@ SHA_A=$(sha256sum state/current_exam.yml | cut -d' ' -f1)
 gen --topic tema_inexistente_xyz_99 2
 SHA_B=$(sha256sum state/current_exam.yml | cut -d' ' -f1)
 ERRTXT=$(echo "$OUT" | grep -iE 'error|no existe|inexistente|inv[áa]lid|disponib' | head -1)
-if [ "$SHA_A" = "$SHA_B" ]; then
-  if [ "$RC" -ne 0 ] || [ -n "$ERRTXT" ]; then
-    ok "B6: sorteo fallido rc=$RC y sha256 idéntico → examen anterior INTACTO"
-  else
-    ko "B6: examen intacto pero fallo SILENCIOSO (rc=0 sin mensaje de error)"
-  fi
-  [ "$RC" = 0 ] && wn "B6: rc=0 pese al fallo — lab.sh se traga el rc del generador"
+if [ "$SHA_A" = "$SHA_B" ] && [ "$RC" -ne 0 ]; then
+  ok "B6: sorteo fallido rc=$RC y sha256 idéntico → examen anterior INTACTO"
+elif [ "$SHA_A" = "$SHA_B" ]; then
+  ko "B6: fallo SILENCIOSO: rc=0 con examen intacto (un fallo de generación debe señalar rc!=0)"
 else
   ko "B6: sha CAMBIÓ · antes=${SHA_A:0:12} después=${SHA_B:0:12}"
 fi
