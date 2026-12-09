@@ -184,15 +184,21 @@ if $num_tasks > len(tasks):
 selected = random.sample(tasks, min($num_tasks, len(tasks)))
 # FASE D-B (revisor pto.3): jamas hard_lvm_vg y hard_lvm_full juntas
 # (mismo vg_<nodo>): la subsumida se descarta y se repone con otra no
-# elegida del MISMO filtro; si no hay reposicion, avisa y entrega menos.
+# elegida del MISMO filtro; la reposicion es la que el filtro permita: el
+# aviso (r2, pto. 4) da las cifras reales, repuesta(s) N/M y sin reponer K.
 subsumidas = {"hard_lvm_vg": "hard_lvm_full"}
 ids_sel = {t["id"] for t in selected}
 fuera = [t["id"] for t in selected if subsumidas.get(t["id"]) in ids_sel]
 if fuera:
-    print("[!] Aviso: subsumida(s) descartada(s) y repuesta(s): " + ", ".join(fuera), file=sys.stderr)
     selected = [t for t in selected if subsumidas.get(t["id"]) not in ids_sel]
     resto = [t for t in tasks if t["id"] not in ids_sel and subsumidas.get(t["id"]) not in ids_sel]
-    selected.extend(random.sample(resto, min(len(fuera), len(resto))))
+    repuestos = random.sample(resto, min(len(fuera), len(resto)))
+    selected.extend(repuestos)
+    partes = ["subsumida(s) descartada(s): " + ", ".join(fuera),
+              "repuesta(s): " + str(len(repuestos)) + "/" + str(len(fuera))]
+    if len(repuestos) < len(fuera):
+        partes.append("sin reponer: " + str(len(fuera) - len(repuestos)) + " (sin candidatos en el filtro)")
+    print("[!] Aviso: " + "; ".join(partes), file=sys.stderr)
 if topic:
     eid = "practice_" + topic
     titulo = "Práctica RHCE: " + topic

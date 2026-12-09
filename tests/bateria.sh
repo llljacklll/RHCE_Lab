@@ -198,7 +198,8 @@ fi
 gen --topic storage 3
 R=$(resumen); T=$(fld "$R" TASKS)
 AVISO=$(echo "$OUT" | grep -i 'subsumida' | head -1)
-if [ "$RC" = 0 ] && [ "$T" = 1 ] && [ -n "$AVISO" ]; then
+HONESTO=no; echo "$AVISO" | grep -Fq 'repuesta(s): 0/1' && HONESTO=si
+if [ "$RC" = 0 ] && [ "$T" = 1 ] && [ "$HONESTO" = si ]; then
   ok "B4: --topic storage 3 → $R (guardián: $AVISO)"
 else
   ko "B4: --topic storage 3 rc=$RC · $R · aviso: ${AVISO:-<ninguno>}"

@@ -391,13 +391,15 @@ for tema, cuota in CUOTAS.items():
 if not seleccion: print("ERROR: no se pudo cubrir ninguna cuota", file=sys.stderr); sys.exit(1)
 # FASE D-B: guardián defensivo — por si el banco creciera y una cuota
 # futura volviera a juntarlas: la subsumida se descarta SIEMPRE con
-# aviso (nunca ambas en el mismo examen).
+# aviso (nunca ambas en el mismo examen). El blueprint NO repone: el aviso
+# (r2, pto. 4) lo declara y da la cifra de tareas que quedan.
 subsumidas = {"hard_lvm_vg": "hard_lvm_full"}
 ids_sel = {t["id"] for t in seleccion}
 redundantes = [t["id"] for t in seleccion if subsumidas.get(t["id"]) in ids_sel]
 if redundantes:
-    print("[!] Aviso: descartada(s) tarea(s) subsumida(s): " + ", ".join(redundantes), file=sys.stderr)
     seleccion = [t for t in seleccion if subsumidas.get(t["id"]) not in ids_sel]
+    print("[!] Aviso: descartada(s) tarea(s) subsumida(s): " + ", ".join(redundantes) +
+          "; sin reposicion en el blueprint: quedan " + str(len(seleccion)) + " tareas", file=sys.stderr)
 orden = {"easy": 0, "medium": 1, "hard": 2}
 seleccion.sort(key=lambda t: (orden.get(str(t.get("difficulty", "easy")).lower(), 1), t["id"]))
 exam = {"id": "ex294_blueprint", "difficulty": "ex294", "title": "Simulacro EX294 (blueprint v2.0.1)", "time_limit": 240, "tasks": [], "checks": []}
