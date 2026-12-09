@@ -18,6 +18,8 @@
 # del mismo cruce ids x banco (el contador ya no es independiente de la
 # lista); B3 valida por cruce independiente (cruza()) la lista completa de
 # 13 temas (ESPERA13) y deja los 17 ids en el log.
+# rev r4 (dictamen final): fail-closed total — B3/B4 sin cruce verificable
+# son ko (nunca ok+wn) y el cierre exige ademas WARN=0 para exit 0.
 # =====================================================================
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -198,7 +200,7 @@ for i in 1 2 3; do
       ko "B3/$i: resumen TEMAS='$RT' != cruce '$CTT' (esperaba $ESPERA13) · $R"
       fi
     else
-      ok "B3/$i: $R"; wn "B3/$i: temas no verificables (ids fuera del banco o banco ilegible)"
+      ko "B3/$i: temas NO verificables (POOL=${PL:-0} MAPBAD=${MB:-0}): B3 exige demostrar el cruce 17 ids x 13 temas · $R"
     fi
   else
     ko "B3/$i: rc=$RC · $R · cola: $(echo "$OUT" | grep -v '^[[:space:]]*$' | tail -2 | tr '\n' '|')"
@@ -212,7 +214,7 @@ if [ "$RC" = 0 ] && [ "$T" = 3 ]; then
   if [ "${PL:-0}" -gt 0 ] && [ "${MB:-0}" -eq 0 ] && [ "$TP" = 1 ] && [ "$TMAS" = cron ]; then
     ok "B4: --topic cron 3 → $R"
   else
-    ok "B4: --topic cron 3 → $R"; wn "B4: tema no verificable en cron ($R)"
+    ko "B4: --topic cron 3 NO verificable (POOL=${PL:-0} MAPBAD=${MB:-0} TOPICS=${TP:-?} TEMAS=${TMAS:-?}): B4 exige demostrar que el tema es cron · $R"
   fi
 else
   ko "B4: --topic cron 3 rc=$RC · $R · cola: $(echo "$OUT" | grep -v '^[[:space:]]*$' | tail -2 | tr '\n' '|')"
@@ -287,4 +289,11 @@ if [ "$RC" = 0 ] && [ "$T" = 17 ]; then ok "B8: examen final ex294 válido: $R";
 
 echo ""
 echo "== BATERÍA COMPLETA: OK=$OK FALLOS=$FALLOS WARN=$WARN (HEAD $(git rev-parse --short HEAD 2>/dev/null)) =="
-[ "$FALLOS" -eq 0 ]
+# rev r4 (dictamen final del revisor): cierre fail-closed total. Antes el
+# exit dependia solo de FALLOS: un WARN>0 con FALLOS=0 devolvia exit 0 sin
+# validar todo lo anunciado. Ahora exit 0 exige FALLOS=0 Y WARN=0: cualquier
+# aviso invalida la bateria (salida != 0).
+if [ "${FALLOS:-1}" -eq 0 ] && [ "${WARN:-1}" -eq 0 ]; then
+  exit 0
+fi
+exit 1
