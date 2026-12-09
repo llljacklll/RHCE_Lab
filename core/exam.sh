@@ -349,6 +349,11 @@ function _build_ex294_exam() {
     # DIRECTORIO (mismo filesystem => el mv final es un rename
     # atomico). Antes limpia temporales huerfanos (p.ej. de un
     # SIGKILL). El examen vigente jamas se trunca.
+    # NOTA (revision r2, condicion del revisor): sin serializacion (flock
+    # diferido a v2.0.2) la limpieza de temporales de arriba puede borrar el
+    # temporal de una generacion CONCURRENTE: la instalacion atomica del
+    # examen vigente se mantiene, pero la generacion concurrente NO esta
+    # garantizada.
     _EXAM_DIR="$(dirname "$CURRENT_EXAM_FILE")"
     rm -f "${_EXAM_DIR}"/.exam_new.* "${_EXAM_DIR}"/.exam_pre.* 2>/dev/null || true
     _EXAM_TMP="$(mktemp "${_EXAM_DIR}/.exam_new.XXXXXX")" || { echo -e "${RED}[-] Error: mktemp fallo en ${_EXAM_DIR}; examen anterior intacto.${NC}"; exit 1; }

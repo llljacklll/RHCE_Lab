@@ -14,6 +14,10 @@
 # que la atomicidad conserva; B6 exige rc!=0 explícito; la higiene
 # detecta los temporales reales .exam_new.*/.exam_pre.*; B2 parsea los
 # YAML de directorios ocultos (os.walk, p.ej. .github/workflows).
+# rev r3 (dictamen del revisor): resumen() reescrito — TOPICS y TEMAS salen
+# del mismo cruce ids x banco (el contador ya no es independiente de la
+# lista); B3 valida por cruce independiente (cruza()) la lista completa de
+# 13 temas (ESPERA13) y deja los 17 ids en el log.
 # =====================================================================
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -36,47 +40,31 @@ fld(){ echo "$1" | grep -o "$2=[^ ]*" | head -1 | cut -d= -f2-; }
 gen(){ OUT=$(timeout 60 bash lab.sh exam "$@" 2>&1); RC=$?; }
 
 resumen(){
-python3 - <<'PYEOF'
+  # FASE D-D r3: REESCRITO. El antiguo imprimia TEMAS con un corte a 70
+  # caracteres (','.join(sorted(temas))[:70]): TOPICS=13 (len(temas)) con
+  # TEMAS de solo 9 items — el dictamen del revisor lo señalo en B3.
+  # Ahora TODO sale del MISMO cruce ids(state/current_exam.yml) x topics
+  # (scenarios/task_pool.yml): TOPICS es el tamano de la lista que se
+  # muestra y no pueden volver a discrepar. Mismo contrato de campos.
+  python3 - <<'PYRES'
 import yaml
-try:
-    d = yaml.safe_load(open('state/current_exam.yml'))
-    tasks = d.get('tasks')
-    checks = d.get('checks')
-    assert isinstance(tasks, list) and tasks and isinstance(tasks[0], dict)
-except Exception as e:
-    print("TASKS=-1 TOPICS=-1 LVM=-1 CHECKS=-1 TIME=? ID=? POOL=0 MAPBAD=0 TEMAS=? ERR=%s" % str(e)[:70])
-    raise SystemExit(0)
-pool = {}
-try:
-    p = yaml.safe_load(open('scenarios/task_pool.yml'))
-    if isinstance(p, list):
-        pl = p
-    elif isinstance(p, dict):
-        pl = next((v for v in p.values() if isinstance(v, list) and v and isinstance(v[0], dict)), [])
-    else:
-        pl = []
-    if pl:
-        tkey = next((k for k in ('tema', 'topic', 'categoria', 'category', 'tags') if k in pl[0]), None)
-        if tkey:
-            pool = {str(t.get('id')): str(t.get(tkey)) for t in pl}
-except Exception:
-    pool = {}
-temas = set()
-mapbad = 0
-for t in tasks:
-    tid = str(t.get('id'))
-    if tid in pool:
-        temas.add(pool[tid])
-    else:
-        mapbad += 1
-        temas.add('?')
-lvm = sum(1 for t in tasks if 'lvm' in (str(t.get('id', '')) + str(t.get('description', ''))).lower())
-print("TASKS=%d TOPICS=%d LVM=%d CHECKS=%s TIME=%s ID=%s POOL=%d MAPBAD=%d TEMAS=%s" % (
-    len(tasks), len(temas), lvm,
-    (len(checks) if isinstance(checks, list) else -1),
-    d.get('time_limit', '?'), d.get('id', '?'), len(pool), mapbad,
-    ','.join(sorted(temas))[:70]))
-PYEOF
+with open("state/current_exam.yml", encoding="utf-8") as f:
+    d = yaml.safe_load(f)
+with open("scenarios/task_pool.yml", encoding="utf-8") as f:
+    docs = [x for x in yaml.safe_load_all(f) if isinstance(x, dict)]
+pool = (docs[-1] if docs else {}).get("tasks", []) or []
+mapa = {}
+for t in pool:
+    if isinstance(t, dict) and t.get("id"):
+        mapa[t["id"]] = t.get("topic")
+ids = [t.get("id") for t in d.get("tasks", []) if isinstance(t, dict)]
+temas = sorted({str(mapa[i]) for i in ids if i in mapa})
+malos = sum(1 for i in ids if i not in mapa)
+lvm = sum(1 for i in ids if str(i or "").startswith("hard_lvm"))
+print("TASKS=%d TOPICS=%d LVM=%d CHECKS=%d TIME=%s ID=%s POOL=%d MAPBAD=%d TEMAS=%s" % (
+    len(ids), len(temas), lvm, len(d.get("checks", []) or []), d.get("time_limit"),
+    d.get("id"), len(pool), malos, ",".join(temas)))
+PYRES
 }
 
 poolinfo(){
@@ -104,6 +92,33 @@ PYEOF
 
 tmp_higiene(){
   find state/ -maxdepth 1 -type f \( -name '.exam_new.*' -o -name '.exam_pre.*' -o -name '*tmp*' -o -name '*.swp' -o -name '*partial*' -o -name '*bak*' -o -name 'current_exam.yml.*' -o -name '*.new' -o -name '*nuevo*' \) 2>/dev/null
+}
+
+# FASE D-D r3 (dictamen del revisor: B3 decia TOPICS=13 y enumeraba 9 por
+# el corte [:70] del resumen antiguo): cruce INDEPENDIENTE del resumen:
+# ids(state/current_exam.yml) x topics(scenarios/task_pool.yml). B3 ya no
+# valida un contador suelto: valida esta LISTA completa contra ESPERA13
+# (los 13 temas con cuota del blueprint, ordenados) y deja los 17 ids
+# en el log.
+ESPERA13="control_flow,cron,files,firewall,galaxy,packages,repos,selinux,storage,timesync,users,vault,web_lb"
+cruza(){
+  python3 - <<'PYCRUZA'
+import yaml
+with open("state/current_exam.yml", encoding="utf-8") as f:
+    d = yaml.safe_load(f)
+with open("scenarios/task_pool.yml", encoding="utf-8") as f:
+    docs = [x for x in yaml.safe_load_all(f) if isinstance(x, dict)]
+pool = (docs[-1] if docs else {}).get("tasks", []) or []
+mapa = {}
+for t in pool:
+    if isinstance(t, dict) and t.get("id"):
+        mapa[t["id"]] = t.get("topic")
+ids = [t.get("id") for t in d.get("tasks", []) if isinstance(t, dict)]
+temas = sorted({str(mapa[i]) for i in ids if i in mapa})
+malos = sum(1 for i in ids if i not in mapa)
+print("CRUZ_TOPICS=%d CRUZ_MALOS=%d CRUZ_TEMAS=%s CRUZ_IDS=%s" % (
+    len(temas), malos, ",".join(temas), ",".join(str(i) for i in ids)))
+PYCRUZA
 }
 
 echo "== B0: entorno =="
@@ -173,7 +188,15 @@ for i in 1 2 3; do
   TP=$(fld "$R" TOPICS); PL=$(fld "$R" POOL); MB=$(fld "$R" MAPBAD)
   if [ "$RC" = 0 ] && [ "$T" = 17 ] && [ "${L:-9}" -le 1 ] && [ "$TM" = 240 ] && [ "$IDF" = ex294_blueprint ] && [ "${CK:-0}" -gt 0 ]; then
     if [ "${PL:-0}" -gt 0 ] && [ "${MB:-0}" -eq 0 ]; then
-      [ "$TP" = 13 ] && ok "B3/$i: $R" || ko "B3/$i: TOPICS distinto de 13 · $R"
+      RT=$(fld "$R" TEMAS)
+      CR=$(cruza)
+      CT=$(fld "$CR" CRUZ_TOPICS); CMB=$(fld "$CR" CRUZ_MALOS); CTT=$(fld "$CR" CRUZ_TEMAS)
+      if [ "$TP" = 13 ] && [ "$CT" = 13 ] && [ "$CMB" = 0 ] && [ "$CTT" = "$ESPERA13" ] && [ "$RT" = "$CTT" ]; then
+      ok "B3/$i: $R"
+      echo "  [info] B3/$i cruce ids x banco: $CT temas, $CMB sin mapear · 17 ids: $(fld "$CR" CRUZ_IDS)"
+      else
+      ko "B3/$i: resumen TEMAS='$RT' != cruce '$CTT' (esperaba $ESPERA13) · $R"
+      fi
     else
       ok "B3/$i: $R"; wn "B3/$i: temas no verificables (ids fuera del banco o banco ilegible)"
     fi
