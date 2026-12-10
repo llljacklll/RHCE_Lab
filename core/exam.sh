@@ -1,4 +1,35 @@
 #!/bin/bash
+# ------------------------------------------------------------------
+# FASE D (v2.0.1): instalacion ATOMICA de current_exam.yml.
+# Recibe un temporal YA escrito en el MISMO directorio que
+# current_exam.yml, lo valida (existe, no vacio, YAML con tasks y
+# checks) y solo entonces lo instala con mv: mismo directorio =>
+# mismo filesystem => rename(2) atomico. O entra el examen nuevo
+# COMPLETO, o el anterior queda INTACTO; en cualquier fallo se
+# borra el temporal y se devuelve 1 sin tocar el examen vigente.
+# ------------------------------------------------------------------
+_atomic_install_tmp() {
+    local _tmp="$1" _modo
+    if [ ! -s "$_tmp" ]; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: la generacion produjo un fichero vacio; examen anterior intacto.${NC}"
+        return 1
+    fi
+    if ! python3 -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d.get('tasks') and d.get('checks') else 1)" "$_tmp" >/dev/null 2>&1; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: el YAML generado no es valido; examen anterior intacto.${NC}"
+        return 1
+    fi
+    _modo="$(stat -c %a "$CURRENT_EXAM_FILE" 2>/dev/null || echo 644)"
+    chmod "$_modo" "$_tmp" 2>/dev/null || true
+    if ! mv -f "$_tmp" "$CURRENT_EXAM_FILE"; then
+        rm -f "$_tmp"
+        echo -e "${RED}[-] Error: fallo el rename atomico; examen anterior intacto.${NC}"
+        return 1
+    fi
+    return 0
+}
+
 # ============================================================
 #  core/exam.sh — flujo de exámenes y cronómetro anti-trampas
 # ============================================================
@@ -83,6 +114,79 @@ function lab_exam() {
         return
     fi
 
+    # ---------- --topic <tema> [N] [dif]: práctica por tema ----------
+    # FASE B v2.0.1: como --random pero filtrando el banco por el
+    # campo topic (FASE A). Genera y limpia el estado SIN cronómetro:
+    # grade corrige en modo práctica libre (sin exam_status.yml).
+    # Con tema vacío lista el catálogo; ./lab.sh exam --start convierte
+    # la práctica en cronometrada (usa el time_limit del examen).
+    if [ "$mode" = "--topic" ]; then
+        shift || true
+        local tp="${1:-}"
+        if [ -z "$tp" ]; then
+            _list_practice_topics
+            return
+        fi
+        # Saneado estricto: el tema viaja dentro de un heredoc SIN
+        # comillas en exam_random.sh ($topic expande dentro del python).
+        if ! [[ "$tp" =~ ^[a-z][a-z_0-9]*$ ]] || [ ${#tp} -gt 40 ]; then
+            echo -e "${RED}[-] Tema invalido: $tp (usa: ./lab.sh exam --topic para ver el catalogo)${NC}"
+            exit 1
+        fi
+        shift || true
+        local n="${1:-3}"
+        local d="${2:-mixed}"
+        # swap propio (con orden fijo [N] [dif]; el del --random
+        # tiene la verruga documentada del default mixed)
+        case "$n" in
+            easy|medium|hard|mixed) d="$n"; n=3 ;;
+        esac
+        if ! [[ "$n" =~ ^[0-9]+$ ]] || [ "$n" -lt 1 ]; then
+            echo -e "${RED}[-] Numero de tareas invalido: $n${NC}"
+            exit 1
+        fi
+        if generate_random_exam "$n" "$d" "$tp"; then
+            _stop_timer
+            rm -f "$EXAM_STATUS_FILE"
+            echo ""
+            echo -e "${YELLOW}=========================================${NC}"
+            echo -e "${CYAN}[!] Práctica de '$tp' guardada en state/current_exam.yml${NC}"
+            echo -e "${CYAN}[!] Sin cronómetro: resuelve en ansible/playbooks/ y corrige con:${NC}"
+            echo -e "${GREEN}    ./lab.sh grade${NC}"
+            echo -e "${CYAN}[!] ¿La quieres cronometrada? ./lab.sh exam --start${NC}"
+            echo -e "${YELLOW}=========================================${NC}"
+        fi
+        return
+    fi
+
+    # ---------- --ex294: simulacro completo (blueprint FASE C) ----------
+    # FASE C v2.0.1: genera el blueprint EX294 (17 tareas / 240 min
+    # con cuotas por tema) en state/current_exam.yml SIN cronómetro
+    # (mismas semánticas B2: un examen nuevo nace sin reloj).
+    # ./lab.sh exam --start arranca el cronómetro de 240 min y
+    # grade bloqueará si expira (anti-trampas, como un examen real).
+    if [ "$mode" = "--ex294" ]; then
+        require_file_exists "$TASK_POOL_FILE" "No existe task_pool.yml"
+        require_pyyaml "exam --ex294"
+        if ! python3 -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d else 1)" "$TASK_POOL_FILE" >/dev/null 2>&1; then
+            echo -e "${RED}[-] task_pool.yml no es YAML valido; no se genera el simulacro.${NC}"
+            echo -e "${YELLOW}    Diagnostico completo: core/valida_banco.sh${NC}"
+            exit 1
+        fi
+        echo -e "${CYAN}[+] Generando simulacro EX294 (blueprint: 17 tareas / 240 min)...${NC}"
+        _build_ex294_exam
+        if [ ! -s "$CURRENT_EXAM_FILE" ]; then echo -e "${RED}[-] Error: Python no genero el simulacro.${NC}"; exit 1; fi
+        _stop_timer
+        rm -f "$EXAM_STATUS_FILE"
+        echo ""
+        echo -e "${YELLOW}=========================================${NC}"
+        echo -e "${CYAN}[!] Simulacro EX294 guardado en state/current_exam.yml ($(grep -c '^- id:' "$CURRENT_EXAM_FILE") tareas / $(grep -c 'task_id:' "$CURRENT_EXAM_FILE") checks)${NC}"
+        echo -e "${CYAN}[!] Sin cronómetro todavía. Para el simulacro cronometrado:${NC}"
+        echo -e "${GREEN}    ./lab.sh exam --start${NC}"
+        echo -e "${YELLOW}=========================================${NC}"
+        return
+    fi
+
     # ---------- --start: reanudar el examen generado ----------
     # Reutiliza current_exam.yml; si no existe es que no se
     # hizo --random antes (o el estado lo limpió un down/grade).
@@ -99,7 +203,15 @@ function lab_exam() {
         # único de verdad aunque el original cambie después.
         local exam_path="$SCENARIOS_DIR/$mode"
         require_file_exists "$exam_path" "No se encontró el examen"
-        cp "$exam_path" "$CURRENT_EXAM_FILE"
+        # FASE D: instalacion atomica del examen predefinido: copia a un
+        # temporal del MISMO directorio, validacion y rename. Nunca queda
+        # un examen a medias ni un cp sin comprobar sobre el vigente.
+        _PRE_TMP="$(mktemp "$(dirname "$CURRENT_EXAM_FILE")/.exam_pre.XXXXXX")" || { echo -e "${RED}[-] Error: mktemp fallo; examen anterior intacto.${NC}"; exit 1; }
+        if ! cp -f "$exam_path" "$_PRE_TMP" || ! _atomic_install_tmp "$_PRE_TMP"; then
+            rm -f "$_PRE_TMP" 2>/dev/null
+            echo -e "${RED}[-] Error: no se pudo instalar el examen predefinido; examen anterior intacto.${NC}"
+            exit 1
+        fi
     fi
 
     # Empezar un examen implica ejecutar playbooks contra los
@@ -211,8 +323,130 @@ function _list_available_exams() {
     echo ""
     echo -e "${CYAN}[+] Comandos de examen:${NC}"
     echo "  ./lab.sh exam --random [N] [easy|medium|hard|mixed]  (Genera y guarda)"
+    echo "  ./lab.sh exam --topic <tema> [N] [dif]  (Práctica por tema; sin tema lista el catálogo)"
+    echo "  ./lab.sh exam --ex294                  (Simulacro completo: 17 tareas / 240 min)"
     echo "  ./lab.sh exam --start                   (Muestra y arranca cronómetro)"
     echo "  ./lab.sh exam easy/exam_001.yml          (Carga estática directamente)"
+}
+
+# ------------------------------------------------------------
+# _list_practice_topics → catálogo de temas del banco (FASE B)
+# ./lab.sh exam --topic (sin tema): lista los temas con conteos.
+# Solo lectura del pool; PyYAML exigido (V-2: corte accionable).
+# ------------------------------------------------------------
+# ------------------------------------------------------------
+# _build_ex294_exam → blueprint EX294 (FASE C v2.0.1)
+# Simulacro completo con cuotas fijas por tema sobre el banco
+# (FASE A): 17 tareas / 240 min, ordenadas easy→hard. Escribe
+# DIRECTAMENTE state/current_exam.yml (scenarios/ queda
+# intocable, mismo patrón que generate_random_exam). Sin
+# entrada del usuario → no hay superficie de inyección.
+# Si un tema no llega a cuota: avisa y cubre con lo que hay.
+# ------------------------------------------------------------
+function _build_ex294_exam() {
+    # FASE D (v2.0.1): generacion ATOMICA. El heredoc de abajo NO
+    # toca current_exam.yml: escribe en un temporal DEL MISMO
+    # DIRECTORIO (mismo filesystem => el mv final es un rename
+    # atomico). Antes limpia temporales huerfanos (p.ej. de un
+    # SIGKILL). El examen vigente jamas se trunca.
+    # NOTA (revision r2, condicion del revisor): sin serializacion (flock
+    # diferido a v2.0.2) la limpieza de temporales de arriba puede borrar el
+    # temporal de una generacion CONCURRENTE: la instalacion atomica del
+    # examen vigente se mantiene, pero la generacion concurrente NO esta
+    # garantizada.
+    _EXAM_DIR="$(dirname "$CURRENT_EXAM_FILE")"
+    rm -f "${_EXAM_DIR}"/.exam_new.* "${_EXAM_DIR}"/.exam_pre.* 2>/dev/null || true
+    _EXAM_TMP="$(mktemp "${_EXAM_DIR}/.exam_new.XXXXXX")" || { echo -e "${RED}[-] Error: mktemp fallo en ${_EXAM_DIR}; examen anterior intacto.${NC}"; exit 1; }
+    python3 << PYEOF3 > "$_EXAM_TMP"
+import yaml, random, sys
+try:
+    with open("$TASK_POOL_FILE", encoding="utf-8") as f:
+        docs = [d for d in yaml.safe_load_all(f) if isinstance(d, dict)]
+    pool = docs[-1] if docs else {}
+except Exception as e:
+    print(f"ERROR: {e}", file=sys.stderr); sys.exit(1)
+tasks = pool.get("tasks", [])
+if not tasks: print("ERROR: No hay tareas", file=sys.stderr); sys.exit(1)
+if not any(t.get("topic") for t in tasks):
+    print("ERROR: banco sin campo topic (aplica la FASE A de v2.0.1)", file=sys.stderr); sys.exit(1)
+# FASE D-B (revisor pto.3): hard_lvm_vg y hard_lvm_full persiguen el
+# MISMO objetivo (vg_<nodo>); coexistir en un examen seria puntuar dos
+# veces un mismo VG. Cuota storage 2->1 (nunca coexisten) y cron 1->2
+# para conservar el total de 17 tareas del blueprint.
+CUOTAS = {"packages": 2, "users": 2, "vault": 2, "storage": 1, "cron": 2,
+          "selinux": 1, "files": 1, "repos": 1, "galaxy": 1, "timesync": 1,
+          "firewall": 1, "web_lb": 1, "control_flow": 1}  # total 17
+por_topic = {}
+for t in tasks:
+    por_topic.setdefault(str(t.get("topic") or ""), []).append(t)
+sin = por_topic.get("", [])
+if sin:
+    print(f"[!] Aviso: {len(sin)} tareas sin topic en el banco", file=sys.stderr)
+seleccion = []
+for tema, cuota in CUOTAS.items():
+    disp = por_topic.get(tema, [])
+    if not disp:
+        print(f"[!] Aviso: el banco no tiene tareas del tema '{tema}' (cuota {cuota} sin cubrir)", file=sys.stderr)
+        continue
+    if len(disp) < cuota:
+        print(f"[!] Aviso: solo hay {len(disp)} de '{tema}' (cuota {cuota}); se cubre con las que hay", file=sys.stderr)
+        seleccion.extend(disp)
+    else:
+        seleccion.extend(random.sample(disp, cuota))
+if not seleccion: print("ERROR: no se pudo cubrir ninguna cuota", file=sys.stderr); sys.exit(1)
+# FASE D-B: guardián defensivo — por si el banco creciera y una cuota
+# futura volviera a juntarlas: la subsumida se descarta SIEMPRE con
+# aviso (nunca ambas en el mismo examen). El blueprint NO repone: el aviso
+# (r2, pto. 4) lo declara y da la cifra de tareas que quedan.
+subsumidas = {"hard_lvm_vg": "hard_lvm_full"}
+ids_sel = {t["id"] for t in seleccion}
+redundantes = [t["id"] for t in seleccion if subsumidas.get(t["id"]) in ids_sel]
+if redundantes:
+    seleccion = [t for t in seleccion if subsumidas.get(t["id"]) not in ids_sel]
+    print("[!] Aviso: descartada(s) tarea(s) subsumida(s): " + ", ".join(redundantes) +
+          "; sin reposicion en el blueprint: quedan " + str(len(seleccion)) + " tareas", file=sys.stderr)
+orden = {"easy": 0, "medium": 1, "hard": 2}
+seleccion.sort(key=lambda t: (orden.get(str(t.get("difficulty", "easy")).lower(), 1), t["id"]))
+exam = {"id": "ex294_blueprint", "difficulty": "ex294", "title": "Simulacro EX294 (blueprint v2.0.1)", "time_limit": 240, "tasks": [], "checks": []}
+for t in seleccion:
+    exam["tasks"].append({"id": t["id"], "description": t["description"]})
+    for c in t.get("checks", []):
+        item = {"task_id": t["id"]}; item.update(c); exam["checks"].append(item)
+print(yaml.dump(exam, default_flow_style=False, sort_keys=False, width=1000, allow_unicode=True))
+PYEOF3
+    # FASE D: el temporal ya esta completo: validar (existe, no vacio,
+    # YAML con tasks y checks) e instalar con rename atomico. Si algo
+    # falla, se borra el temporal y el examen anterior ni se ha tocado.
+    _atomic_install_tmp "$_EXAM_TMP" || exit 1
+}
+
+function _list_practice_topics() {
+    require_pyyaml "exam --topic"
+    echo -e "${CYAN}[+] Temas del banco (uso: ./lab.sh exam --topic <tema> [N] [dif]):${NC}"
+    python3 - "$TASK_POOL_FILE" <<'PYTOPICS'
+import sys
+from collections import Counter
+import yaml
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        docs = [d for d in yaml.safe_load_all(f) if isinstance(d, dict)]
+    tasks = docs[-1].get("tasks") if docs else None
+except Exception:
+    tasks = None
+if not isinstance(tasks, list) or not tasks:
+    print("[-] banco ilegible (diagnostico: core/valida_banco.sh)")
+    sys.exit(0)
+cnt = Counter(str(t.get("topic")) for t in tasks if isinstance(t, dict) and t.get("topic"))
+sin = sum(1 for t in tasks if isinstance(t, dict) and not t.get("topic"))
+if not cnt:
+    print("[-] el banco no tiene campo topic (aplica la FASE A de v2.0.1)")
+    sys.exit(0)
+for k, v in sorted(cnt.items()):
+    print("    %-14s %d tarea(s)" % (k, v))
+if sin:
+    print("    (%d tarea(s) sin topic)" % sin)
+PYTOPICS
+    echo ""
 }
 
 # ------------------------------------------------------------
